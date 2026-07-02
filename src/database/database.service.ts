@@ -1,6 +1,12 @@
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Pool } from 'pg';
+import { emitJsonLog } from '../common/json-logger';
 import { AuthenticatedPrincipal, MessageCursor, MessageRecord } from '../common/types';
+
+export interface ApiKeyRecord {
+  keyHash: string;
+  principal: AuthenticatedPrincipal;
+}
 
 @Injectable()
 export class DatabaseService implements OnModuleDestroy {
@@ -11,19 +17,36 @@ export class DatabaseService implements OnModuleDestroy {
     if (!connectionString) {
       throw new Error('DATABASE_URL is required');
     }
-    this.pool = new Pool({ connectionString });
+    this.pool = new Pool({
+      connectionString,
+      max: 10,
+      idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 5_000,
+      statement_timeout: 10_000,
+    });
+    // Without this handler an errored idle client emits an unhandled
+    // 'error' event and crashes the process.
+    this.pool.on('error', (err) => {
+      emitJsonLog({ level: 'error', event: 'pg_pool_error', reason: err.message });
+    });
   }
 
   async onModuleDestroy(): Promise<void> {
     await this.pool.end();
   }
 
-  async findPrincipalByApiKey(
-    keyPrefix: string,
-    keyHash: string,
-  ): Promise<AuthenticatedPrincipal | null> {
+  async ping(): Promise<void> {
+    await this.pool.query('SELECT 1');
+  }
+
+  /**
+   * Looks up the key row by prefix only. The hash comparison happens in the
+   * caller with crypto.timingSafeEqual rather than in SQL.
+   */
+  async findApiKeyByPrefix(keyPrefix: string): Promise<ApiKeyRecord | null> {
     const result = await this.pool.query<{
       api_key_id: string;
+      key_hash: string;
       tenant_id: string;
       tenant_name: string;
       label: string;
@@ -31,17 +54,17 @@ export class DatabaseService implements OnModuleDestroy {
       `
       SELECT
         ak.id AS api_key_id,
+        ak.key_hash,
         t.id AS tenant_id,
         t.name AS tenant_name,
         ak.label
       FROM api_keys ak
       INNER JOIN tenants t ON t.id = ak.tenant_id
       WHERE ak.key_prefix = $1
-        AND ak.key_hash = $2
         AND ak.revoked_at IS NULL
       LIMIT 1
       `,
-      [keyPrefix, keyHash],
+      [keyPrefix],
     );
 
     const row = result.rows[0];
@@ -50,10 +73,13 @@ export class DatabaseService implements OnModuleDestroy {
     }
 
     return {
-      apiKeyId: row.api_key_id,
-      tenantId: row.tenant_id,
-      tenantName: row.tenant_name,
-      label: row.label,
+      keyHash: row.key_hash,
+      principal: {
+        apiKeyId: row.api_key_id,
+        tenantId: row.tenant_id,
+        tenantName: row.tenant_name,
+        label: row.label,
+      },
     };
   }
 

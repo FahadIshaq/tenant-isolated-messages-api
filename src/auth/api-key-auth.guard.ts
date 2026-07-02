@@ -4,7 +4,7 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-import { createHash } from 'crypto';
+import { createHash, timingSafeEqual } from 'crypto';
 import { Request } from 'express';
 import { DatabaseService } from '../database/database.service';
 import { AuthenticatedPrincipal } from '../common/types';
@@ -58,16 +58,22 @@ export class ApiKeyAuthGuard implements CanActivate {
       throw new UnauthorizedException('Invalid API key format');
     }
 
-    const principal = await this.database.findPrincipalByApiKey(
-      prefix,
-      hashApiKey(token),
-    );
-
-    if (!principal) {
+    const record = await this.database.findApiKeyByPrefix(prefix);
+    if (!record) {
       throw new UnauthorizedException('Invalid or revoked API key');
     }
 
-    req.principal = principal;
+    // Constant-time comparison of the SHA-256 digests; both are 32 bytes.
+    const candidate = Buffer.from(hashApiKey(token), 'hex');
+    const stored = Buffer.from(record.keyHash, 'hex');
+    if (
+      candidate.length !== stored.length ||
+      !timingSafeEqual(candidate, stored)
+    ) {
+      throw new UnauthorizedException('Invalid or revoked API key');
+    }
+
+    req.principal = record.principal;
     return true;
   }
 }
