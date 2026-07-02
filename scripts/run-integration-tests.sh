@@ -11,5 +11,4 @@ until docker compose exec -T postgres pg_isready -U thread_messages -d thread_me
 done
 
 npm install
-npm run build
 npm run test:integration
