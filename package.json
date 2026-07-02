@@ -1,5 +1,5 @@
 {
-  "name": "thread-messages-service",
+  "name": "tenant-isolated-messages-api",
   "version": "1.0.0",
   "description": "Cursor-paginated thread messages API with tenant isolation",
   "private": true,
