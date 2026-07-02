@@ -1,24 +1,18 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
-import {
-  HttpExceptionLoggingFilter,
-  UnauthorizedLoggingFilter,
-} from './common/http-exception.filter';
-import { RequestContextMiddleware, StructuredLogger } from './common/logging';
+import { GlobalExceptionFilter } from './common/global-exception.filter';
+import { RequestContextMiddleware } from './common/logging';
+import { LoggingModule } from './common/logging.module';
 import { DatabaseModule } from './database/database.module';
+import { HealthModule } from './health/health.module';
 import { MessagesModule } from './messages/messages.module';
 
 @Module({
-  imports: [DatabaseModule, MessagesModule],
+  imports: [LoggingModule, DatabaseModule, HealthModule, MessagesModule],
   providers: [
-    StructuredLogger,
     {
       provide: APP_FILTER,
-      useClass: UnauthorizedLoggingFilter,
-    },
-    {
-      provide: APP_FILTER,
-      useClass: HttpExceptionLoggingFilter,
+      useClass: GlobalExceptionFilter,
     },
   ],
 })

@@ -21,4 +21,6 @@ export interface PaginatedMessages {
 export interface MessageCursor {
   createdAt: string;
   id: string;
+  /** Cursors are bound to the thread they were issued for. */
+  threadId: string;
 }
