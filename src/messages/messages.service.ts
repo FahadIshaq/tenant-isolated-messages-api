@@ -8,28 +8,36 @@ import {
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
+const POSITIVE_INTEGER = /^\d+$/;
 
 function encodeCursor(cursor: MessageCursor): string {
   return Buffer.from(JSON.stringify(cursor), 'utf8').toString('base64url');
 }
 
-function decodeCursor(raw: string): MessageCursor {
+function decodeCursor(raw: string, threadId: string): MessageCursor {
+  let parsed: MessageCursor;
   try {
     const decoded = Buffer.from(raw, 'base64url').toString('utf8');
-    const parsed = JSON.parse(decoded) as MessageCursor;
+    parsed = JSON.parse(decoded) as MessageCursor;
 
     if (
       typeof parsed.createdAt !== 'string' ||
       typeof parsed.id !== 'string' ||
+      typeof parsed.threadId !== 'string' ||
       Number.isNaN(Date.parse(parsed.createdAt))
     ) {
       throw new Error('Invalid cursor shape');
     }
-
-    return parsed;
   } catch {
     throw new BadRequestException('Invalid cursor');
   }
+
+  // A cursor issued for one thread must not paginate another.
+  if (parsed.threadId !== threadId) {
+    throw new BadRequestException('Cursor does not belong to this thread');
+  }
+
+  return parsed;
 }
 
 @Injectable()
@@ -44,7 +52,7 @@ export class MessagesService {
   }): Promise<PaginatedMessages> {
     const { threadId, principal, cursorRaw, limitRaw } = params;
     const limit = this.parseLimit(limitRaw);
-    const cursor = cursorRaw ? decodeCursor(cursorRaw) : null;
+    const cursor = cursorRaw ? decodeCursor(cursorRaw, threadId) : null;
 
     const threadExists = await this.database.threadExistsForTenant(
       threadId,
@@ -68,6 +76,7 @@ export class MessagesService {
       nextCursor = encodeCursor({
         createdAt: oldestInPage.createdAt.toISOString(),
         id: oldestInPage.id,
+        threadId,
       });
     }
 
@@ -84,12 +93,18 @@ export class MessagesService {
       return DEFAULT_LIMIT;
     }
 
-    const parsed = Number.parseInt(limitRaw, 10);
-    if (!Number.isFinite(parsed) || parsed < 1) {
+    if (!POSITIVE_INTEGER.test(limitRaw)) {
       throw new BadRequestException('limit must be a positive integer');
     }
 
-    return Math.min(parsed, MAX_LIMIT);
+    const parsed = Number(limitRaw);
+    if (parsed < 1 || parsed > MAX_LIMIT) {
+      throw new BadRequestException(
+        `limit must be between 1 and ${MAX_LIMIT}`,
+      );
+    }
+
+    return parsed;
   }
 }
 
